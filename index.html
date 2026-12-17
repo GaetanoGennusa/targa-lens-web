@@ -669,7 +669,16 @@ function segmentPlate(src, r, minChars = 5, thrs = [1]) {
     ox += a.bw + 2 * sh + gap;
   }
   og.putImageData(od, 0, 0);
-  return { canvas: o, cells, n: res.n, score: res.score, line: res.line };
+  // Bande blu ai lati della scritta (targhe italiane dal 1999): servono a non scambiare
+  // targhe straniere o altre scritte per una targa italiana.
+  const bandBlue = (xa, xb) => {
+    let n = 0, t = 0; const ya = Math.max(0, Math.round(grp[0].y0)), yb = Math.min(h - 1, Math.round(grp[0].y1));
+    for (let yy = ya; yy <= yb; yy += 2) for (let xx = Math.max(0, Math.round(xa)); xx <= Math.min(w - 1, Math.round(xb)); xx += 2) { const i = (yy * w + xx) * 4; t++; if (isBlue(px[i], px[i + 1], px[i + 2])) n++; }
+    return t ? n / t : 0;
+  };
+  const gx0 = grp[0].x0, gx1 = grp[grp.length - 1].x1;
+  const blue = (bandBlue(gx0 - ch * 1.1, gx0 - ch * 0.15) > 0.2 ? 1 : 0) + (bandBlue(gx1 + ch * 0.15, gx1 + ch * 1.1) > 0.2 ? 1 : 0);
+  return { canvas: o, cells, n: res.n, score: res.score, line: res.line, blue };
 }
 // Seconda passata raddrizzata e centrata sulla riga di caratteri: recupera lettere tagliate fuori.
 function refinePlate(src, sg) {
@@ -705,7 +714,8 @@ async function readPlates(passes, stopEarly = true) {
     const all = [...lines, ...lines.slice(1).map((l, i) => lines[i] + l)];
     const seen = new Set();
     for (const l of all) {
-      const p = parsePlate(l); if (!p || seen.has(p.value)) continue; seen.add(p.value);
+      // Lettura dell'immagine intera (ripiego): solo targhe lette pulite e da sole, mai pezzi di altre scritte.
+      const p = parsePlate(l); if (!p || p.score !== 0 || l.replace(/[^A-Za-z0-9]/g, '').length !== 7 || seen.has(p.value)) continue; seen.add(p.value);
       found.set(p.value, (found.get(p.value) || 0) + weight * (p.score === 0 ? 3 : p.score <= 2 ? 2 : 1));
     }
     if (stopEarly && [...found.values()].some(v => v >= 6)) break;
@@ -721,7 +731,9 @@ async function readSegment(sg) {
   const L = (await w.recognize(sg.canvas)).data;
   const raw = String(L.text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const line = parsePlate(raw);
-  if (sg.n !== 7) return line ? line.value : null;
+  // Senza bande blu accetto solo letture pulite (evita targhe straniere "forzate" nel formato italiano).
+  const strict = sg.blue < 2;
+  if (sg.n !== 7) return line && (!strict || line.score === 0) ? line.value : null;
   const o = sg.canvas, parts = [];
   for (const [set, i0, i1] of [[LETTERS, 0, 1], [DIGITS, 2, 4], [LETTERS, 5, 6]]) {
     await w.setParameters({ tessedit_char_whitelist: set });
@@ -741,7 +753,8 @@ async function readSegment(sg) {
     out += !p.t ? (fromLine || '?'.repeat(p.i1 - p.i0 + 1)) : !fromLine || p.conf >= L.confidence ? p.t : fromLine;
   }
   const one = parsePlate(out);
-  return one && one.score === 0 ? one.value : line ? line.value : null;
+  if (strict) return lv && one && one.value === lv && parts.every(p => p.conf >= 60) ? lv : null;
+  return one && one.score === 0 ? one.value : line && line.score <= 2 ? line.value : null;
 }
 // Per le foto: rileggo la stessa targa separata con soglie diverse e voto carattere per carattere.
 async function readVoted(src, sg) {
