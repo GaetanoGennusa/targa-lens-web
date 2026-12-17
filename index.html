@@ -583,9 +583,10 @@ function segmentPlate(src, r, minChars = 5, thrs = [1]) {
   const px = g.getImageData(0, 0, w, h).data, v = new Uint8Array(w * h), hist = new Array(256).fill(0);
   const ix0 = Math.round(ex * s), iy0 = Math.round(ey * s), ix1 = w - ix0, iy1 = h - iy0;
   for (let i = 0, j = 0; j < w * h; i += 4, j++) {
-    v[j] = isBlue(px[i], px[i + 1], px[i + 2]) ? 255 : (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+    const bl = isBlue(px[i], px[i + 1], px[i + 2]);
+    v[j] = bl ? 255 : (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
     const xx = j % w, yy = (j - xx) / w;
-    if (xx >= ix0 && xx < ix1 && yy >= iy0 && yy < iy1) hist[v[j]]++;
+    if (!bl && xx >= ix0 && xx < ix1 && yy >= iy0 && yy < iy1) hist[v[j]]++; // le bande blu non contano
   }
   // Soglia di Otsu calcolata solo dentro la zona della targa.
   let N = 0, sum = 0; for (let t = 0; t < 256; t++) { N += hist[t]; sum += t * hist[t]; }
@@ -673,7 +674,9 @@ function segmentPlate(src, r, minChars = 5, thrs = [1]) {
 // Seconda passata raddrizzata e centrata sulla riga di caratteri: recupera lettere tagliate fuori.
 function refinePlate(src, sg) {
   const L = sg.line, need = Math.max(0, L.ch * 5.6 - L.len) + L.ch;
-  const s2 = segmentPlate(src, { cx: L.cx, cy: L.cy, w: L.len + need, h: L.ch * 1.4, a: L.a }, 5, [1, 0.85, 1.12]);
+  const region = { cx: L.cx, cy: L.cy, w: L.len + need, h: L.ch * 1.4, a: L.a };
+  const s2 = segmentPlate(src, region, 5, [1, 0.85, 1.12]);
+  if (s2) s2.region = region;
   return s2 && s2.score <= sg.score ? s2 : sg;
 }
 // Le zone più promettenti (caratteri trovati), senza doppioni.
@@ -740,11 +743,30 @@ async function readSegment(sg) {
   const one = parsePlate(out);
   return one && one.score === 0 ? one.value : line ? line.value : null;
 }
+// Per le foto: rileggo la stessa targa separata con soglie diverse e voto carattere per carattere.
+async function readVoted(src, sg) {
+  const base = await readSegment(sg);
+  if (!sg.region) return base;
+  const reads = base && base.length === 7 ? [base] : [];
+  for (const k of [0.8, 0.92, 1.08, 1.2]) {
+    const alt = segmentPlate(src, sg.region, 7, [k]);
+    if (!alt || alt.n !== 7) continue;
+    const v = await readSegment(alt); if (v && v.length === 7) reads.push(v);
+  }
+  if (reads.length < 2) return base;
+  let out = '';
+  for (let i = 0; i < 7; i++) {
+    const cnt = {}; for (const v of reads) cnt[v[i]] = (cnt[v[i]] || 0) + 1;
+    const best = Object.entries(cnt).sort((a, b) => b[1] - a[1] || (a[0] === (base || '')[i] ? -1 : 1))[0];
+    out += best[0];
+  }
+  return parsePlate(out)?.score === 0 ? out : base;
+}
 // Foto intera: prima le zone-targa trovate (tutte, poi voto), solo se serve l'immagine intera.
 async function readPhoto(src, W, H) {
   const segs = plateCandidates(src, W, H, 4);
   const r = []; readPhoto.where = {};
-  for (const sg of segs) { const v = await readSegment(sg); if (v && !r.includes(v)) { r.push(v); readPhoto.where[v] = sg.line; } }
+  for (const sg of segs) { const v = await readVoted(src, sg); if (v && !r.includes(v)) { r.push(v); readPhoto.where[v] = sg.line; } }
   if (r.length) return r;
   const strips = [0, 0.25, 0.5].map(y => [crop(src, 0, H * y, W, H * 0.5, 2000), '11']);
   return readPlates([
