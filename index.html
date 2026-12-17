@@ -493,26 +493,253 @@ function crop(img, x, y, w, h, maxW) {
 
 
 
-// Cerca targhe in una o più immagini, dalla più veloce alla più completa.
-async function readPlates(passes) {
+// ---------- Localizzazione della targa nella foto ----------
+// 1) cerco zone chiare con le proporzioni di una targa (a più soglie di luminosità)
+//    e zone blu verticali (bande UE);
+// 2) per ogni zona separo i caratteri scuri: una targa vera ha 6-8 caratteri
+//    della stessa altezza in fila;
+// 3) ridisegno solo quei caratteri, puliti e dritti, e li faccio leggere all'OCR.
+const isBlue = (r, g, b) => b > 50 && b - r > Math.max(45, b * 0.45) && b - g > 15;
+function components(mask, w, h, keep) {
+  const seen = new Uint8Array(w * h), stack = [], out = [];
+  for (let j = 0; j < w * h; j++) {
+    if (!mask[j] || seen[j]) continue;
+    let x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0, pts = keep ? [] : null;
+    stack.push(j); seen[j] = 1;
+    while (stack.length) {
+      const k = stack.pop(), x = k % w, y = (k - x) / w; n++; if (pts) pts.push(k);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && mask[k - 1] && !seen[k - 1]) { seen[k - 1] = 1; stack.push(k - 1); }
+      if (x < w - 1 && mask[k + 1] && !seen[k + 1]) { seen[k + 1] = 1; stack.push(k + 1); }
+      if (y > 0 && mask[k - w] && !seen[k - w]) { seen[k - w] = 1; stack.push(k - w); }
+      if (y < h - 1 && mask[k + w] && !seen[k + w]) { seen[k + w] = 1; stack.push(k + w); }
+    }
+    out.push({ x0, y0, x1, y1, bw: x1 - x0 + 1, bh: y1 - y0 + 1, n, pts });
+  }
+  return out;
+}
+function findPlateRegions(src, W, H) {
+  const S = Math.min(1, 900 / Math.max(W, H)), w = Math.round(W * S), h = Math.round(H * S);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(src, 0, 0, W, H, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data;
+  const lum = new Uint8Array(w * h), blue = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < w * h; i += 4, j++) {
+    lum[j] = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+    blue[j] = isBlue(px[i], px[i + 1], px[i + 2]) ? 1 : 0;
+  }
+  const out = [];
+  const add = (x, y, bw, bh) => out.push({ x: x / S, y: y / S, w: bw / S, h: bh / S });
+  const mask = new Uint8Array(w * h);
+  // Soglie fisse più soglie relative alla luminosità della foto (foto scure o in ombra).
+  const lh = new Array(256).fill(0); for (let j = 0; j < w * h; j++) lh[lum[j]]++;
+  const pct = q => { let acc = 0; for (let t = 0; t < 256; t++) { acc += lh[t]; if (acc >= q * w * h) return t; } return 255; };
+  const ts = [];
+  for (const t of [110, 135, 160, 185, 210, ...[0.6, 0.75, 0.85, 0.92, 0.97].map(pct)]) if (t > 30 && !ts.some(q => Math.abs(q - t) < 10)) ts.push(t);
+  for (const t of ts) {
+    for (let j = 0; j < w * h; j++) mask[j] = lum[j] > t && !blue[j] ? 1 : 0;
+    for (const a of components(mask, w, h)) {
+      const ar = a.bw / a.bh;
+      if (a.bh >= 6 && a.bh < h * 0.2 && a.bw < w * 0.7 && ar >= 2 && ar <= 8 && a.n / (a.bw * a.bh) > 0.4) add(a.x0, a.y0, a.bw, a.bh);
+    }
+  }
+  // Bande blu: la parte bianca è subito a destra (banda sinistra) o a sinistra (banda destra).
+  for (const a of components(blue, w, h)) {
+    const r = a.bh / a.bw;
+    if (a.bh < 6 || r < 1 || r > 5 || a.n / (a.bw * a.bh) < 0.4 || a.bh > h * 0.2) continue;
+    add(a.x1, a.y0, a.bh * 4.2, a.bh);
+    add(a.x0 - a.bh * 4.2, a.y0, a.bh * 4.2, a.bh);
+  }
+  const uniq = [];
+  for (const r of out) if (!uniq.some(q => Math.abs(q.x - r.x) < r.h * 0.3 && Math.abs(q.y - r.y) < r.h * 0.3 && Math.abs(q.w - r.w) < r.h * 0.5 && Math.abs(q.h - r.h) < r.h * 0.3)) uniq.push(r);
+  return uniq.filter(r => r.x + r.w > 0 && r.x < W).map(r => ({ x: Math.max(0, r.x), y: Math.max(0, r.y), w: Math.min(W - Math.max(0, r.x), r.w + Math.min(0, r.x)), h: r.h }));
+}
+// Separa i caratteri di una possibile targa e li ridisegna puliti su sfondo bianco.
+// r = { cx, cy, w, h, a }: centro, dimensioni e inclinazione della zona nella foto.
+function segmentPlate(src, r, minChars = 5, thrs = [1]) {
+  const ex = r.w * 0.1, ey = r.h * 0.3, s = 90 / r.h;
+  const w = Math.round((r.w + 2 * ex) * s), h = Math.round((r.h + 2 * ey) * s);
+  if (w < 20 || h < 20 || w > 1400) return null;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#888'; g.fillRect(0, 0, w, h);
+  g.imageSmoothingQuality = 'high';
+  g.translate(w / 2, h / 2); g.scale(s, s); g.rotate(-(r.a || 0)); g.translate(-r.cx, -r.cy);
+  g.drawImage(src, 0, 0);
+  const px = g.getImageData(0, 0, w, h).data, v = new Uint8Array(w * h), hist = new Array(256).fill(0);
+  const ix0 = Math.round(ex * s), iy0 = Math.round(ey * s), ix1 = w - ix0, iy1 = h - iy0;
+  for (let i = 0, j = 0; j < w * h; i += 4, j++) {
+    v[j] = isBlue(px[i], px[i + 1], px[i + 2]) ? 255 : (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) / 10;
+    const xx = j % w, yy = (j - xx) / w;
+    if (xx >= ix0 && xx < ix1 && yy >= iy0 && yy < iy1) hist[v[j]]++;
+  }
+  // Soglia di Otsu calcolata solo dentro la zona della targa.
+  let N = 0, sum = 0; for (let t = 0; t < 256; t++) { N += hist[t]; sum += t * hist[t]; }
+  let sB = 0, wB = 0, best = 0, otsu = 128;
+  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += t * hist[t]; const d = wB * wF * (sB / wB - (sum - sB) / wF) ** 2; if (d > best) { best = d; otsu = t; } }
+  let res = null;
+  const dark = new Uint8Array(w * h);
+  for (const k of thrs) {
+    const thr = otsu * k;
+    for (let j = 0; j < w * h; j++) dark[j] = v[j] <= thr ? 1 : 0;
+    // Tolgo le righe scure lunghe (bordo della targa o del portatarga) che incollano i caratteri.
+    for (let y = 0; y < h; y++) {
+      let x = 0;
+      while (x < w) {
+        if (!dark[y * w + x]) { x++; continue; }
+        let e = x; while (e < w && dark[y * w + e]) e++;
+        if (e - x > 80) dark.fill(0, y * w + x, y * w + e);
+        x = e;
+      }
+    }
+    const cand = components(dark, w, h, true).filter(a =>
+      a.bh >= 90 * 0.3 && a.bh <= 90 * 1.05 && a.bw >= 3 && a.bw <= a.bh * 1.3 &&
+      a.x0 > 0 && a.y0 > 0 && a.x1 < w - 1 && a.y1 < h - 1 && a.n / (a.bw * a.bh) > 0.12);
+    // Gruppo più numeroso di forme di altezza simile, allineate (anche su una riga inclinata).
+    let grp = [], slope = 0;
+    for (const a of cand) {
+      const ax = (a.x0 + a.x1) / 2, ay = (a.y0 + a.y1) / 2;
+      for (let m = -0.3; m <= 0.301; m += 0.05) {
+        const gg = cand.filter(b => Math.abs(b.bh - a.bh) < a.bh * 0.2 && Math.abs((b.y0 + b.y1) / 2 - ay - m * ((b.x0 + b.x1) / 2 - ax)) < a.bh * 0.3);
+        if (gg.length > grp.length || (gg.length === grp.length && gg.length && a.bh > grp[0].bh)) { grp = gg; slope = m; }
+      }
+    }
+    grp.sort((a, b) => a.x0 - b.x0);
+    // Scarto i pezzi troppo lontani dal resto (non fanno parte della scritta).
+    while (grp.length > 2) {
+      const ch = grp[0].bh;
+      if (grp[1].x0 - grp[0].x1 > ch * 1.2) grp.shift();
+      else if (grp[grp.length - 1].x0 - grp[grp.length - 2].x1 > ch * 1.2) grp.pop();
+      else break;
+    }
+    if (grp.length < minChars || grp.length > 9) continue;
+    const hs = grp.map(a => a.bh), ch = Math.max(...hs);
+    const score = Math.abs(grp.length - 7) * 3 + (ch - Math.min(...hs)) / ch * 5;
+    if (res && res.score <= score) continue;
+    // Retta dei centri dei caratteri (minimi quadrati) -> inclinazione e centro nella foto.
+    const xs = grp.map(a => (a.x0 + a.x1) / 2), ys = grp.map(a => (a.y0 + a.y1) / 2), n = grp.length;
+    const mx = xs.reduce((t, q) => t + q, 0) / n, my = ys.reduce((t, q) => t + q, 0) / n;
+    let sxy = 0, sxx = 0; for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; }
+    const m = sxx ? sxy / sxx : slope, a0 = r.a || 0;
+    const lx = (grp[0].x0 + grp[n - 1].x1) / 2;
+    const u = (lx - w / 2) / s, vv = (my + m * (lx - mx) - h / 2) / s;
+    const line = {
+      cx: r.cx + u * Math.cos(a0) - vv * Math.sin(a0), cy: r.cy + u * Math.sin(a0) + vv * Math.cos(a0),
+      len: (grp[n - 1].x1 - grp[0].x0) / s, ch: ch / s, a: a0 + Math.atan(m)
+    };
+    res = { grp, score, line, n, ch };
+  }
+  if (!res) return null;
+  const { grp, ch } = res, pad = Math.round(ch * 0.4), gap = Math.round(ch * 0.22);
+  // Raddrizzo i caratteri inclinati dalla prospettiva: scelgo l'inclinazione che rende
+  // più "nette" le colonne (tratti verticali allineati).
+  let kBest = 0, vBest = -1;
+  for (let k = -0.5; k <= 0.501; k += 0.05) {
+    const col = new Map(); let val = 0;
+    for (const a of grp) { const my = (a.y0 + a.y1) / 2; for (const q of a.pts) { const xx = q % w, yy = (q - xx) / w, cx = Math.round(xx + k * (yy - my)); col.set(cx, (col.get(cx) || 0) + 1); } }
+    for (const t of col.values()) val += t * t;
+    if (val > vBest * 1.02) { vBest = val; kBest = k; }
+  }
+  const sh = Math.ceil(Math.abs(kBest) * ch / 2);
+  const ow = grp.reduce((t, a) => t + a.bw + 2 * sh, 0) + gap * (grp.length - 1) + 2 * pad, oh = ch + 2 * pad;
+  const o = document.createElement('canvas'); o.width = ow; o.height = oh;
+  const og = o.getContext('2d'); og.fillStyle = '#fff'; og.fillRect(0, 0, ow, oh);
+  const od = og.getImageData(0, 0, ow, oh), op = od.data;
+  let ox = pad; const cells = [];
+  for (const a of grp) {
+    cells.push([ox, ox + a.bw + 2 * sh]);
+    const oy = pad + Math.round((ch - a.bh) / 2);
+    const my = (a.y0 + a.y1) / 2;
+    for (const k of a.pts) { const xx = k % w, yy = (k - xx) / w, q = ((oy + yy - a.y0) * ow + ox + sh + Math.round(xx - a.x0 + kBest * (yy - my))) * 4; op[q] = op[q + 1] = op[q + 2] = 0; }
+    ox += a.bw + 2 * sh + gap;
+  }
+  og.putImageData(od, 0, 0);
+  return { canvas: o, cells, n: res.n, score: res.score, line: res.line };
+}
+// Seconda passata raddrizzata e centrata sulla riga di caratteri: recupera lettere tagliate fuori.
+function refinePlate(src, sg) {
+  const L = sg.line, need = Math.max(0, L.ch * 5.6 - L.len) + L.ch;
+  const s2 = segmentPlate(src, { cx: L.cx, cy: L.cy, w: L.len + need, h: L.ch * 1.4, a: L.a }, 5, [1, 0.85, 1.12]);
+  return s2 && s2.score <= sg.score ? s2 : sg;
+}
+// Le zone più promettenti (caratteri trovati), senza doppioni.
+function plateCandidates(src, W, H, max) {
+  const segs = [];
+  for (const r of findPlateRegions(src, W, H)) {
+    const sg = segmentPlate(src, { cx: r.x + r.w / 2, cy: r.y + r.h / 2, w: r.w, h: r.h }, 3);
+    if (sg) segs.push(refinePlate(src, sg));
+  }
+  segs.sort((a, b) => a.score - b.score);
+  const out = [];
+  for (const sg of segs) {
+    if (sg.n < 5 || out.some(o => Math.hypot(o.line.cx - sg.line.cx, o.line.cy - sg.line.cy) < o.line.ch * 2)) continue;
+    out.push(sg); if (out.length >= max) break;
+  }
+  return out;
+}
+// Cerca targhe in una o più immagini; ogni lettura valida prende punti, vince la più votata.
+async function readPlates(passes, stopEarly = true) {
   const w = await getWorker();
   const found = new Map();
-  for (const [canvas, psm] of passes) {
+  for (const [canvas, psm, weight = 1] of passes) {
     await w.setParameters({ tessedit_pageseg_mode: psm });
     const { data } = await w.recognize(canvas);
     const lines = String(data.text || '').split('\n');
     const all = [...lines, ...lines.slice(1).map((l, i) => lines[i] + l)];
-    for (const l of all) { const p = parsePlate(l); if (p && (!found.has(p.value) || found.get(p.value) > p.score)) found.set(p.value, p.score); }
-    if ([...found.values()].some(s => s === 0)) break;
+    const seen = new Set();
+    for (const l of all) {
+      const p = parsePlate(l); if (!p || seen.has(p.value)) continue; seen.add(p.value);
+      found.set(p.value, (found.get(p.value) || 0) + weight * (p.score === 0 ? 3 : p.score <= 2 ? 2 : 1));
+    }
+    if (stopEarly && [...found.values()].some(v => v >= 6)) break;
   }
-  return [...found.entries()].sort((a, b) => a[1] - b[1]).map(e => e[0]).slice(0, 4);
+  return [...found.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]).slice(0, 4);
 }
-const fullPasses = (src, W, H) => [
-  [crop(src, W * 0.05, H * 0.30, W * 0.9, H * 0.40, 1400), '7'],
-  [crop(src, W * 0.05, H * 0.30, W * 0.9, H * 0.40, 1400), '11'],
-  [crop(src, 0, 0, W, H, 1600), '11'],
-];
-
+// Legge una targa già separata in caratteri: tutta la riga e, se i caratteri sono 7,
+// anche uno per uno con solo lettere o solo cifre secondo la posizione (AA 000 AA).
+const LETTERS = 'ABCDEFGHJKLMNPRSTVWXYZ', DIGITS = '0123456789';
+async function readSegment(sg) {
+  const w = await getWorker();
+  await w.setParameters({ tessedit_pageseg_mode: '7' });
+  const L = (await w.recognize(sg.canvas)).data;
+  const raw = String(L.text || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const line = parsePlate(raw);
+  if (sg.n !== 7) return line ? line.value : null;
+  const o = sg.canvas, parts = [];
+  for (const [set, i0, i1] of [[LETTERS, 0, 1], [DIGITS, 2, 4], [LETTERS, 5, 6]]) {
+    await w.setParameters({ tessedit_char_whitelist: set });
+    const x0 = sg.cells[i0][0], x1 = sg.cells[i1][1], m = Math.round(o.height * 0.35), c = document.createElement('canvas');
+    c.width = x1 - x0 + 2 * m; c.height = o.height;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(o, x0, 0, x1 - x0, o.height, m, 0, x1 - x0, o.height);
+    const d = (await w.recognize(c)).data, t = String(d.text || '').replace(/[^A-Z0-9]/g, '');
+    parts.push({ t: t.length === i1 - i0 + 1 ? t : null, conf: d.confidence, i0, i1 });
+  }
+  await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ' });
+  // Unisco le due letture: per ogni gruppo vince la lettura più sicura.
+  const lv = line && line.score === 0 && raw.length === 7 ? line.value : null;
+  let out = '';
+  for (const p of parts) {
+    const fromLine = lv ? lv.slice(p.i0, p.i1 + 1) : null;
+    out += !p.t ? (fromLine || '?'.repeat(p.i1 - p.i0 + 1)) : !fromLine || p.conf >= L.confidence ? p.t : fromLine;
+  }
+  const one = parsePlate(out);
+  return one && one.score === 0 ? one.value : line ? line.value : null;
+}
+// Foto intera: prima le zone-targa trovate (tutte, poi voto), solo se serve l'immagine intera.
+async function readPhoto(src, W, H) {
+  const segs = plateCandidates(src, W, H, 4);
+  const r = [];
+  for (const sg of segs) { const v = await readSegment(sg); if (v && !r.includes(v)) r.push(v); }
+  if (r.length) return r;
+  const strips = [0, 0.25, 0.5].map(y => [crop(src, 0, H * y, W, H * 0.5, 2000), '11']);
+  return readPlates([
+    [crop(src, W * 0.05, H * 0.30, W * 0.9, H * 0.40, 1400), '7'],
+    [crop(src, 0, 0, W, H, 1600), '11'],
+    ...strips,
+  ]);
+}
 let busy = false;
 function overlay(text) {
   const box = document.createElement('div'); box.className = 'busy';
@@ -534,7 +761,7 @@ async function scan(file) {
   const box = overlay('Lettura in corso…');
   out.innerHTML = '';
   try {
-    const cands = await readPlates(fullPasses(img, img.naturalWidth, img.naturalHeight));
+    const cands = await readPhoto(img, img.naturalWidth, img.naturalHeight);
     if (!cands.length) showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.');
     else showResult(cands[0], cands);
   } catch (e) { console.log('OCR error', e); showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
@@ -566,8 +793,8 @@ async function liveLoop() {
       busy = true;
       try {
         const W = video.videoWidth, H = video.videoHeight;
-        const cands = await readPlates([[crop(video, W * 0.05, H * 0.33, W * 0.9, H * 0.34, 1200), '7']]);
-        const p = cands[0];
+        const sg = plateCandidates(video, W, H, 1)[0];
+        const p = sg ? await readSegment(sg) : (await readPlates([[crop(video, W * 0.05, H * 0.33, W * 0.9, H * 0.34, 1200), '7']]))[0];
         if (p) {
           hits = p === lastRead ? hits + 1 : 1; lastRead = p;
           document.getElementById('hint').textContent = display(p);
@@ -588,7 +815,7 @@ async function snapLive() {
   c.width = W; c.height = H; c.getContext('2d').drawImage(video, 0, 0);
   const box = overlay('Lettura in corso…');
   try {
-    const cands = await readPlates(fullPasses(c, W, H));
+    const cands = await readPhoto(c, W, H);
     if (!cands.length) { showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.'); liveOn = true; liveLoop(); }
     else showResult(cands[0], cands);
   } catch (e) { showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
