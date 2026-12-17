@@ -115,6 +115,18 @@ header{padding-top:env(safe-area-inset-top)}
 #out::before{content:"";position:absolute;top:8px;left:50%;width:40px;height:4px;margin-left:-20px;border-radius:2px;background:var(--line)}
 #out .card{margin-top:0;border:0;background:transparent;padding:4px 6px}
 @keyframes up{from{transform:translate(-50%,40px);opacity:0}}
+/* ---- Informazioni in sovrimpressione sulla targa inquadrata ---- */
+.pbox{position:absolute;left:0;top:0;border:3px solid #34d399;border-radius:8px;box-shadow:0 0 0 2px rgba(0,0,0,.25);pointer-events:none;z-index:2;transition:transform .15s ease-out,width .15s,height .15s}
+.tag{position:absolute;left:0;top:0;z-index:3;width:max-content;min-width:200px;max-width:min(300px,calc(100% - 24px));background:rgba(255,255,255,.97);color:#111;border:0;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:10px 12px 9px;display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;font:inherit;cursor:pointer;transition:transform .15s ease-out;animation:pop .18s ease-out}
+.tag[hidden],.pbox[hidden]{display:none}
+.tag .who{font-weight:700;font-size:16px;line-height:1.25}
+.tag .who.no{font-weight:500;color:var(--mute);font-size:14px}
+.tag .row{font-size:13px;color:#333;line-height:1.3}.tag .row b{font-weight:600;color:var(--mute)}
+.tag .more{font-size:13px;font-weight:600;color:var(--pri);display:flex;align-items:center;gap:2px}.tag .more svg{width:16px;height:16px}
+@keyframes pop{from{opacity:0;scale:.92}}
+.lens.found .frame,.lens.found .hint{display:none}
+.lens .x{position:absolute;top:12px;right:12px;z-index:3;width:44px;height:44px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:22px;line-height:44px;cursor:pointer;display:none}
+.lens.photo .x{display:block}
 .lens form{position:absolute;top:12px;left:12px;right:12px;margin:0;z-index:2}
 .lens form input[type=text]{box-shadow:0 4px 16px rgba(0,0,0,.25)}
 @media(max-width:700px){
@@ -135,6 +147,7 @@ header{padding-top:env(safe-area-inset-top)}
       <video id="video" playsinline muted></video>
       <span class="hint" id="hint">Inquadra la targa</span>
       <div class="frame"></div>
+      <button class="x" id="closeImg" type="button" aria-label="Torna alla fotocamera">✕</button>
       <form id="manual" hidden>
         <input id="plateIn" type="text" maxlength="12" placeholder="Scrivi la targa" autocomplete="off" aria-label="Targa">
         <button class="btn" type="submit">Cerca</button>
@@ -730,8 +743,8 @@ async function readSegment(sg) {
 // Foto intera: prima le zone-targa trovate (tutte, poi voto), solo se serve l'immagine intera.
 async function readPhoto(src, W, H) {
   const segs = plateCandidates(src, W, H, 4);
-  const r = [];
-  for (const sg of segs) { const v = await readSegment(sg); if (v && !r.includes(v)) r.push(v); }
+  const r = []; readPhoto.where = {};
+  for (const sg of segs) { const v = await readSegment(sg); if (v && !r.includes(v)) { r.push(v); readPhoto.where[v] = sg.line; } }
   if (r.length) return r;
   const strips = [0, 0.25, 0.5].map(y => [crop(src, 0, H * y, W, H * 0.5, 2000), '11']);
   return readPlates([
@@ -750,34 +763,81 @@ function overlay(text) {
   progress = m => { bt.textContent = m.status === 'recognizing text' ? 'Lettura in corso…' : 'Preparazione…'; bp.style.width = Math.round((m.progress || 0) * 100) + '%'; };
   return box;
 }
+// ---------- Scheda in sovrimpressione sulla targa ----------
+const tagEl = document.createElement('button'), boxEl = document.createElement('div');
+tagEl.type = 'button'; tagEl.className = 'tag'; tagEl.hidden = true; boxEl.className = 'pbox'; boxEl.hidden = true;
+lens.append(boxEl, tagEl);
+let tagPlate = null, tagSeen = 0, tagCands = null;
+function tagHtml(plate) {
+  const mine = findMine(plate);
+  let body = '<span class="who no">Non è nei tuoi archivi</span>';
+  if (mine.length) {
+    const f = mine[0].f, pick = f.find(([k]) => /propriet|nome|intestat|cliente|titolare|owner|name/i.test(k)) || f[0];
+    body = `<span class="who">${esc(pick[1])}</span>` + f.filter(x => x !== pick).slice(0, 2).map(([k, v]) => `<span class="row"><b>${esc(k)}:</b> ${esc(v)}</span>`).join('');
+  }
+  return plateHtml(plate, true) + body + `<span class="more">Dettagli e controlli${IC.chev}</span>`;
+}
+// Posiziona la scheda sopra la targa: line è in coordinate della foto/fotogramma (W x H),
+// mostrato a tutto riquadro con object-fit: cover.
+function showTag(plate, line, W, H, cands) {
+  if (plate !== tagPlate) { tagEl.innerHTML = tagHtml(plate); tagPlate = plate; addHist(plate); navigator.vibrate?.(60); }
+  tagCands = cands || [plate]; tagSeen = Date.now();
+  tagEl.hidden = false; lens.classList.add('found');
+  const ew = lens.clientWidth, eh = lens.clientHeight, tw = tagEl.offsetWidth, th = tagEl.offsetHeight;
+  const ctl = lens.querySelector('.controls')?.offsetHeight || 100;
+  let x = (ew - tw) / 2, y = 70;
+  if (line) {
+    const sc = Math.max(ew / W, eh / H), px = (ew - W * sc) / 2 + line.cx * sc, py = (eh - H * sc) / 2 + line.cy * sc;
+    const bw = line.len * sc * 1.3 + 16, bh = line.ch * sc * 1.8 + 10;
+    boxEl.hidden = false; boxEl.style.width = bw + 'px'; boxEl.style.height = bh + 'px';
+    boxEl.style.transform = `translate(${px - bw / 2}px,${py - bh / 2}px) rotate(${line.a || 0}rad)`;
+    x = px - tw / 2; y = py - bh / 2 - th - 10;
+    if (y < 12) y = py + bh / 2 + 10;
+  } else boxEl.hidden = true;
+  x = Math.max(12, Math.min(ew - tw - 12, x)); y = Math.max(12, Math.min(eh - th - ctl, y));
+  tagEl.style.transform = `translate(${x}px,${y}px)`;
+}
+function hideTag() { tagEl.hidden = boxEl.hidden = true; tagPlate = null; lens.classList.remove('found'); }
+tagEl.addEventListener('click', () => { const p = tagPlate, c = tagCands; hideTag(); showResult(p, c); });
+addEventListener('resize', () => { if (!tagEl.hidden && tagPlate && lens.classList.contains('photo')) { const im = lens.querySelector(':scope > img'); im && showTag(tagPlate, readPhoto.where?.[tagPlate], im.naturalWidth, im.naturalHeight, tagCands); } });
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let scanning = false, picking = false;
 async function scan(file) {
-  if (!file || busy) return;
-  busy = true; stopLive();
+  picking = false;
+  if (!file || scanning) return;
+  scanning = true; stopLive(); hideTag();
+  // Aspetto che la fotocamera dal vivo finisca la lettura in corso (prima qui la foto veniva ignorata).
+  for (let i = 0; busy && i < 200; i++) await sleep(50);
+  busy = true;
   const img = await loadImage(file).catch(() => null);
-  if (!img) { busy = false; showMsg('Immagine non valida', 'Prova con un\'altra foto.'); return; }
+  if (!img) { busy = scanning = false; showMsg('Immagine non valida', 'Prova con un\'altra foto.'); return; }
   lens.querySelector(':scope > img')?.remove();
   document.getElementById('hint').hidden = true;
   const shown = new Image(); shown.src = img.src; shown.alt = ''; lens.prepend(shown);
+  closeCamera(); lens.classList.add('photo');
   const box = overlay('Lettura in corso…');
   out.innerHTML = '';
   try {
     const cands = await readPhoto(img, img.naturalWidth, img.naturalHeight);
-    if (!cands.length) showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.');
-    else showResult(cands[0], cands);
+    if (!cands.length) showMsg('Nessuna targa trovata', 'Prova con una foto più vicina alla targa.');
+    else showTag(cands[0], readPhoto.where?.[cands[0]], img.naturalWidth, img.naturalHeight, cands);
   } catch (e) { console.log('OCR error', e); showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
-  finally { box.remove(); busy = false; progress = () => {}; }
+  finally { box.remove(); busy = scanning = false; progress = () => {}; }
 }
 
 // ---------- Fotocamera dal vivo ----------
 const video = document.getElementById('video');
 let stream = null, liveOn = false, lastRead = '', hits = 0;
 async function startLive() {
-  if (!navigator.mediaDevices?.getUserMedia) return false;
+  if (!navigator.mediaDevices?.getUserMedia || scanning || out.innerHTML) return false;
+  if (liveOn) return true;
   try {
     stream = stream || await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   } catch (e) { console.log('camera', e); return false; }
   video.srcObject = stream; await video.play().catch(() => {});
-  lens.querySelector(':scope > img')?.remove();
+  if (scanning) return false;
+  lens.querySelector(':scope > img')?.remove(); lens.classList.remove('photo'); hideTag();
   lens.classList.add('live'); document.getElementById('hint').hidden = false;
   document.getElementById('hint').textContent = 'Inquadra la targa';
   liveOn = true; lastRead = ''; hits = 0;
@@ -798,8 +858,10 @@ async function liveLoop() {
         if (p) {
           hits = p === lastRead ? hits + 1 : 1; lastRead = p;
           document.getElementById('hint').textContent = display(p);
-          if (hits >= 2 && liveOn) { navigator.vibrate?.(60); showResult(p); }
+          // Confermata con 2 letture uguali: la scheda resta sopra la targa e la segue.
+          if (liveOn && (hits >= 2 || p === tagPlate)) showTag(p, sg?.line, W, H);
         }
+        if (tagPlate && Date.now() - tagSeen > 3500) hideTag();
       } catch (e) { console.log('live OCR', e); }
       finally { busy = false; }
     }
@@ -816,8 +878,9 @@ async function snapLive() {
   const box = overlay('Lettura in corso…');
   try {
     const cands = await readPhoto(c, W, H);
-    if (!cands.length) { showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.'); liveOn = true; liveLoop(); }
-    else showResult(cands[0], cands);
+    if (!cands.length) showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.');
+    else { showTag(cands[0], readPhoto.where?.[cands[0]], W, H, cands); lastRead = cands[0]; hits = 2; }
+    liveOn = true; liveLoop();
   } catch (e) { showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
   finally { box.remove(); busy = false; progress = () => {}; }
 }
@@ -826,7 +889,7 @@ async function snapLive() {
 const VIEWS = { scan: 'scansiona', archivi: 'archivi', storico: 'storico' };
 function go(v, push) {
   if (v !== 'scan') closeCamera();
-  else if (!liveOn && !out.innerHTML && !document.hidden) setTimeout(() => startLive(), 0);
+  else if (!liveOn && !out.innerHTML && !document.hidden && !lens.classList.contains('photo')) setTimeout(() => startLive(), 0);
   for (const k of Object.keys(VIEWS)) document.getElementById('v-' + k).hidden = k !== v;
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.dataset.v === v), a.dataset.v === v && a.setAttribute('aria-current', 'page');
   if (push && location.hash !== '#' + VIEWS[v]) history.replaceState(null, '', '#' + VIEWS[v]);
@@ -834,15 +897,28 @@ function go(v, push) {
 const fromHash = () => go(Object.keys(VIEWS).find(k => '#' + VIEWS[k] === location.hash) || 'scan');
 addEventListener('hashchange', fromHash);
 
-for (const id of ['shot', 'pick']) document.getElementById(id).addEventListener('change', e => { scan(e.target.files[0]); e.target.value = ''; });
+for (const id of ['shot', 'pick']) {
+  const inp = document.getElementById(id);
+  inp.addEventListener('click', () => { picking = true; });
+  inp.addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; scan(f); });
+}
+document.getElementById('closeImg').addEventListener('click', () => {
+  lens.querySelector(':scope > img')?.remove(); lens.classList.remove('photo'); hideTag(); out.innerHTML = '';
+  startLive().then(ok => { if (!ok) document.getElementById('hint').hidden = false; });
+});
 // Con la fotocamera dal vivo lo scatto analizza il fotogramma invece di aprire l'app Fotocamera.
 document.querySelector('.shutter').addEventListener('click', e => { if (lens.classList.contains('live')) { e.preventDefault(); snapLive(); } });
 out.addEventListener('click', e => {
   const c = e.target.closest('[data-copy]');
   if (c) { navigator.clipboard?.writeText(c.dataset.copy).catch(() => {}); }
-  if (e.target.closest('#again')) { out.innerHTML = ''; lens.querySelector(':scope > img')?.remove(); scrollTo(0, 0); startLive().then(ok => { if (!ok) document.getElementById('hint').hidden = false; }); }
+  if (e.target.closest('#again')) { out.innerHTML = ''; lens.querySelector(':scope > img')?.remove(); lens.classList.remove('photo'); hideTag(); scrollTo(0, 0); startLive().then(ok => { if (!ok) document.getElementById('hint').hidden = false; }); }
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) closeCamera(); else if (!out.innerHTML && location.hash !== '#archivi' && location.hash !== '#storico') startLive(); });
+// Al ritorno dalla galleria non riaccendo subito la fotocamera: prima arriva la foto scelta.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { closeCamera(); return; }
+  const resume = () => { if (!scanning && !out.innerHTML && !lens.classList.contains('photo') && location.hash !== '#archivi' && location.hash !== '#storico') startLive(); };
+  if (picking) setTimeout(() => { picking = false; resume(); }, 1500); else resume();
+});
 document.getElementById('kbd').addEventListener('click', () => {
   const f = document.getElementById('manual'); f.hidden = !f.hidden;
   if (!f.hidden) document.getElementById('plateIn').focus();
