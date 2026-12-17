@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Targa Lens</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f4fd6">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="claude:search" content="App web gratuita che legge le targhe italiane dalla fotocamera dal vivo o da una foto. Si possono importare file propri (Excel, CSV, TXT, PDF, Word, ODS, JSON) per vedere i propri dati quando si scansiona una targa presente, con collegamenti ai controlli ufficiali gratuiti di assicurazione e revisione. Interfaccia tipo app con fotocamera, archivi e storico, simile a un Google Lens per targhe.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f3f4f6,#0e1014);--card:light-dark(#fff,#181b21);--ink:light-dark(#0f1218,#eef0f3);--mute:light-dark(#6b7280,#9aa1ad);--line:light-dark(#e5e7eb,#262a32);--soft:light-dark(#eef1f6,#20242c);--blue:#003399;--pri:light-dark(#1f4fd6,#5b8cff);--ok:#16a34a;--bad:#dc2626;--warn:#d97706}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
+header div{max-width:560px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:10px}
+.logo{width:30px;height:22px;border-radius:5px;background:#fff;border:1.5px solid #111;display:flex;overflow:hidden}
+.logo i{width:8px;background:var(--blue)}
+header h1{font-size:18px;font-weight:700;margin:0;flex:1;letter-spacing:-.2px}
+.pill{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--soft);color:var(--mute)}
+main{max-width:560px;margin:0 auto;padding:16px 16px 104px}
+section[hidden]{display:none}
+h2{font-size:22px;margin:4px 0 2px;letter-spacing:-.3px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 16px}
+.lens{position:relative;aspect-ratio:3/4;max-height:62vh;width:100%;border-radius:24px;overflow:hidden;background:#0b0d11;margin:0 auto}
+.lens>video{display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.lens.live>video{display:block}
+.lens>img{width:100%;height:100%;object-fit:cover;display:block}
+.frame{position:absolute;left:8%;right:8%;top:36%;height:20%;border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,.38);pointer-events:none}
+.frame::before{content:"";position:absolute;inset:-3px;border:3px solid #fff;border-radius:16px;clip-path:polygon(0 0,16% 0,16% 100%,0 100%,0 0,100% 0,100% 100%,84% 100%,84% 0)}
+.hint{position:absolute;top:16px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#fff;font-size:13px;font-weight:500;padding:6px 14px;border-radius:999px;white-space:nowrap}
+.controls{position:absolute;left:0;right:0;bottom:0;padding:18px 24px 22px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(transparent,rgba(0,0,0,.55))}
+.round{width:50px;height:50px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(6px)}
+.shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;background:transparent;display:grid;place-items:center;cursor:pointer}
+.shutter span{width:60px;height:60px;border-radius:50%;background:#fff;transition:transform .1s}
+.shutter:active span{transform:scale(.92)}
+label input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.busy{position:absolute;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.5);color:#fff;font-weight:500;font-size:15px}
+.busy div{width:70%;text-align:center}
+.bar{height:4px;border-radius:2px;background:rgba(255,255,255,.25);margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#fff;transition:width .2s}
+form{display:flex;gap:8px;margin-top:12px}
+form[hidden]{display:none}
+input[type=text]{flex:1;font:inherit;font-size:17px;font-weight:600;min-height:50px;padding:0 16px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-transform:uppercase;letter-spacing:2px}
+input[type=text]::placeholder{letter-spacing:0;font-weight:400;text-transform:none;color:var(--mute)}
+.btn{font:inherit;font-weight:600;font-size:15px;min-height:50px;padding:0 20px;border-radius:14px;border:0;background:var(--pri);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;position:relative}
+.btn.ghost{background:var(--soft);color:var(--ink)}
+.btn.wide{width:100%}
+button:focus-visible,label:focus-within,input:focus-visible,a:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+.plate{display:inline-flex;align-items:stretch;height:56px;background:#fff;border:2px solid #111;border-radius:9px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.12)}
+.plate .eu{width:26px;background:var(--blue);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:700;font-size:14px}
+.plate .eu b{color:#fc0;font-size:10px;line-height:1}
+.plate .txt{color:#111;font-size:32px;font-weight:700;letter-spacing:2px;padding:0 14px;display:flex;align-items:center;font-variant-numeric:tabular-nums}
+.plate .end{width:26px;background:var(--blue)}
+.plate.sm{height:30px;border-width:1.5px;border-radius:5px;box-shadow:none}.plate.sm .eu,.plate.sm .end{width:10px}.plate.sm .eu *{display:none}.plate.sm .txt{font-size:15px;letter-spacing:1px;padding:0 7px}
+.card{background:var(--card);border-radius:20px;padding:20px;margin-top:16px;border:1px solid var(--line)}
+.res{text-align:center}
+.res h3{font-size:24px;line-height:1.15;margin:16px 0 0;letter-spacing:-.3px}
+.res .ver{color:var(--mute);font-size:14px;margin:2px 0 0}
+.tags{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:14px 0 4px}
+.tags span{background:var(--soft);border-radius:8px;padding:5px 10px;font-size:13px;font-weight:500}
+.rows{margin-top:12px;text-align:start}
+.st{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.st .t{flex:1}.st b{display:block;font-weight:600;font-size:15px}.st small{color:var(--mute);font-size:13px}
+.dot{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;color:#fff;white-space:nowrap}
+.dot.ok{background:var(--ok)}.dot.no{background:var(--bad)}
+.mine{background:light-dark(#eef3ff,#16203a);border-radius:14px;padding:14px 16px;margin-top:16px;text-align:start}
+.mine h4{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--pri);display:flex;align-items:center;gap:6px}
+.mine h4 svg{width:16px;height:16px}
+.mine dl{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:6px 12px;margin:0;font-size:15px}
+.mine dt{color:var(--mute)}.mine dd{margin:0;font-weight:500;overflow-wrap:anywhere}
+.mine .src{font-size:12px;color:var(--mute);margin-top:8px}
+.alts{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:12px;font-size:13px;color:var(--mute);align-items:center}
+.alts button{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 10px;min-height:36px;cursor:pointer}
+.none{color:var(--mute);margin:16px 0 0}
+.checks{margin-top:18px;text-align:start}
+.checks h4{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--mute)}
+.chk{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;border-radius:14px;background:var(--soft);color:var(--ink);text-decoration:none;font-weight:600;margin-bottom:8px}
+.chk span{flex:1}.chk svg:last-child{width:16px;height:16px;color:var(--mute)}
+.checks small{display:block;color:var(--mute);font-size:12px;margin:2px 0 14px}
+.link{display:inline-flex;align-items:center;gap:6px;margin-top:14px;color:var(--pri);font-weight:600;font-size:14px;text-decoration:none}
+.link svg{width:16px;height:16px}
+.msg{text-align:center;color:var(--mute);font-size:15px}
+.msg b{display:block;color:var(--ink);font-size:16px;margin-bottom:2px}
+.list{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line)}
+.list li:first-child{border-top:0}
+.list .m{flex:1;display:flex;flex-direction:column;line-height:1.3}
+.list .m b{font-weight:600;font-size:15px;overflow-wrap:anywhere}.list .m small{color:var(--mute);font-size:13px}
+.list button.open{all:unset;display:flex;align-items:center;gap:12px;flex:1;cursor:pointer;min-height:44px}
+.icon{width:44px;height:44px;border-radius:12px;border:0;background:transparent;color:var(--mute);display:grid;place-items:center;cursor:pointer}
+.fic{width:40px;height:40px;border-radius:10px;background:var(--soft);color:var(--pri);display:grid;place-items:center}
+.badge{display:inline-block;font-size:11px;font-weight:600;color:var(--pri);margin-right:4px}
+.empty{text-align:center;color:var(--mute);padding:36px 16px;font-size:15px}
+.toast{min-height:22px;font-size:14px;color:var(--mute);margin:10px 0}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:14px}
+.head .sub{margin:0}
+.textbtn{font:inherit;font-weight:600;font-size:14px;border:0;background:none;color:var(--pri);cursor:pointer;min-height:44px;padding:0 4px}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav div{max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+nav a{display:flex;flex-direction:column;align-items:center;gap:2px;padding:9px 0 10px;font-size:12px;font-weight:500;color:var(--mute);text-decoration:none}
+nav a[aria-current=page]{color:var(--pri)}
+nav a[aria-current=page] svg{stroke-width:2.4}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div><span class="logo" aria-hidden="true"><i></i></span><h1>Targa Lens</h1></div></header>
+<main>
+  <section id="v-scan">
+    <div class="lens" id="lens">
+      <video id="video" playsinline muted></video>
+      <span class="hint" id="hint">Inquadra la targa</span>
+      <div class="frame"></div>
+      <div class="controls">
+        <label class="round" for="pick" aria-label="Scegli una foto">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>
+          <input id="pick" type="file" accept="image/*">
+        </label>
+        <label class="shutter" for="shot" aria-label="Scatta foto"><span></span><input id="shot" type="file" accept="image/*" capture="environment"></label>
+        <button class="round" id="kbd" type="button" aria-label="Scrivi la targa">
+          <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+        </button>
+      </div>
+    </div>
+    <form id="manual" hidden>
+      <input id="plateIn" type="text" maxlength="12" placeholder="Scrivi la targa" autocomplete="off" aria-label="Targa">
+      <button class="btn" type="submit">Cerca</button>
+    </form>
+    <div id="out"></div>
+  </section>
+
+  <section id="v-archivi" hidden>
+    <h2>Archivi</h2>
+    <p class="sub">File con le tue targhe. Restano su questo dispositivo.</p>
+    <label class="btn wide" for="arcIn">
+      <svg viewBox="0 0 24 24"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>Importa file
+      <input id="arcIn" type="file" accept=".xlsx,.xls,.xlsm,.ods,.csv,.tsv,.txt,.pdf,.docx,.json">
+    </label>
+    <p class="toast" id="arcMsg" role="status"></p>
+    <ul class="list" id="arcs"></ul>
+    <p class="empty" id="arcEmpty">Excel, CSV, TXT, PDF, Word, ODS o JSON</p>
+  </section>
+
+  <section id="v-storico" hidden>
+    <div class="head"><h2>Storico</h2><button class="textbtn" id="clearHist" type="button">Cancella</button></div>
+    <ul class="list" id="hist"></ul>
+    <p class="empty" id="histEmpty">Nessuna scansione</p>
+  </section>
+</main>
+<nav aria-label="Sezioni"><div>
+  <a href="#scansiona" data-v="scan"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>Scansiona</a>
+  <a href="#archivi" data-v="archivi"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Archivi</a>
+  <a href="#storico" data-v="storico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Storico</a>
+</div></nav>
+
+<script src="lib/tesseract.min.js"></script>
+<script src="lib/xlsx.core.min.js"></script>
+<script>
+{
+// ---------- Riconoscimento targhe italiane (stessa logica dell'app) ----------
+const LET = 'ABCDEFGHJKLMNPRSTVWXYZ';
+const TO_L = {'0':'D','1':'L','2':'Z','4':'A','5':'S','6':'G','7':'T','8':'B','O':'D','Q':'D','I':'L','U':'V'};
+const TO_D = {'O':'0','D':'0','Q':'0','U':'0','I':'1','L':'1','T':'7','Z':'2','S':'5','B':'8','G':'6','A':'4'};
+const fix = (raw, pat) => {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (pat[i] === 'L') { const l = LET.includes(c) ? c : TO_L[c]; if (!l) return null; out += l; }
+    else { const d = /[0-9]/.test(c) ? c : TO_D[c]; if (!d) return null; out += d; }
+  }
+  return out;
+};
+const diff = (a, b) => [...a].filter((c, i) => c !== b[i]).length;
+function parsePlate(text) {
+  const c = String(text).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let best = null, score = 1e9;
+  for (let s = 0; s + 7 <= c.length; s++) {
+    const w = c.slice(s, s + 7);
+    const pats = [['LLDDDLL', 'auto', 2]];
+    if (c.length === 7) pats.push(['LLDDDDD', 'moto', 1]);
+    for (const [p, kind, max] of pats) {
+      const f = fix(w, p); if (!f) continue;
+      const n = diff(w, f); if (n > max) continue;
+      const sc = n * 2 + (c.length - 7);
+      if (sc < score) { score = sc; best = { value: f, kind, score: sc }; }
+    }
+  }
+  return best;
+}
+const display = v => /^[A-Z]{2}\d{3}[A-Z]{2}$/.test(v) ? `${v.slice(0,2)} ${v.slice(2,5)} ${v.slice(5)}` : `${v.slice(0,2)} ${v.slice(2)}`;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const plateHtml = (v, sm) => `<span class="plate${sm ? ' sm' : ''}"><span class="eu"><b>★</b>I</span><span class="txt">${esc(display(v))}</span><span class="end"></span></span>`;
+
+const fmt = t => new Date(t).toLocaleDateString('it-IT');
+
+
+// ---------- Icone ----------
+const IC = {
+  trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>',
+  user: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  shield: '<svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>',
+  wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>',
+  ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>'
+};
+
+// ---------- Storico (solo su questo dispositivo) ----------
+const KEY = 'targalens.history';
+let hist = [];
+try { hist = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { hist = []; }
+const saveHist = () => { try { localStorage.setItem(KEY, JSON.stringify(hist.slice(0, 50))); } catch (e) {} };
+function addHist(plate) { hist = [{ plate, t: Date.now() }, ...hist.filter(h => h.plate !== plate)].slice(0, 50); saveHist(); renderHist(); }
+function when(t) {
+  const m = Math.round((Date.now() - t) / 6e4);
+  if (m < 1) return 'adesso'; if (m < 60) return `${m} min fa`; if (m < 1440) return `${Math.round(m / 60)} h fa`;
+  return fmt(t);
+}
+function renderHist() {
+  document.getElementById('hist').innerHTML = hist.map(h => {
+    const mine = findMine(h.plate);
+    const pick = mine.length ? (mine[0].f.find(([k]) => /propriet|nome|intestat|cliente|titolare|owner|name/i.test(k)) || mine[0].f[0]) : null;
+    const title = pick ? pick[1] : 'Non in archivio';
+    return `<li><button class="open" data-p="${esc(h.plate)}">${plateHtml(h.plate, true)}<span class="m"><b>${esc(title)}</b><small>${esc(when(h.t))}</small></span>${IC.chev}</button></li>`;
+  }).join('');
+  document.getElementById('hist').hidden = !hist.length;
+  document.getElementById('histEmpty').hidden = hist.length > 0;
+  document.getElementById('clearHist').hidden = !hist.length;
+}
+
+// ---------- Archivi dell'utente (Excel/CSV, solo su questo dispositivo) ----------
+const AKEY = 'targalens.archives';
+let arcs = [];
+try { arcs = JSON.parse(localStorage.getItem(AKEY) || '[]'); } catch (e) { arcs = []; }
+const saveArcs = () => { try { localStorage.setItem(AKEY, JSON.stringify(arcs)); return true; } catch (e) { return false; } };
+const norm = v => { const c = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return c; };
+const PLATE_HDR = /^(targa|targhe|n\.?\s*targa|numero\s*targa|plate|license\s*plate|targa\s*veicolo)$/i;
+// Trova la riga d'intestazione e la colonna della targa in un foglio.
+function parseSheet(rows) {
+  rows = rows.filter(r => r.some(c => String(c ?? '').trim() !== ''));
+  if (!rows.length) return [];
+  let hdr = -1, col = -1;
+  for (let i = 0; i < Math.min(10, rows.length) && hdr < 0; i++)
+    rows[i].forEach((c, j) => { if (hdr < 0 && PLATE_HDR.test(String(c ?? '').trim())) { hdr = i; col = j; } });
+  if (col < 0) {
+    // Nessuna intestazione "Targa": scelgo la colonna con più targhe valide.
+    const width = Math.max(...rows.map(r => r.length));
+    let best = 0;
+    for (let j = 0; j < width; j++) {
+      const n = rows.filter(r => parsePlate(r[j] ?? '')?.score === 0).length;
+      if (n > best) { best = n; col = j; }
+    }
+    if (col < 0) return [];
+    // L'intestazione è la riga subito sopra la prima targa (se c'è).
+    hdr = rows.findIndex(r => { const k = norm(r[col]); return parsePlate(k)?.value === k; }) - 1;
+  }
+  const head = hdr >= 0 ? rows[hdr].map((h, j) => String(h ?? '').trim() || `Colonna ${j + 1}`) : rows[0].map((_, j) => `Colonna ${j + 1}`);
+  const out = [];
+  for (const r of rows.slice(hdr + 1)) {
+    const key = norm(r[col]);
+    if (key.length < 5) continue;
+    const fields = [];
+    r.forEach((v, j) => { if (j !== col && String(v ?? '').trim() !== '') fields.push([head[j] || `Colonna ${j + 1}`, String(v).trim()]); });
+    out.push({ p: key, f: fields });
+  }
+  return out;
+}
+// Testo libero (TXT, PDF, Word): prima come tabella con separatori,
+// altrimenti riga per riga cercando le targhe e le righe "Chiave: valore".
+function plateInText(line) {
+  const toks = [...line.matchAll(/[A-Za-z0-9]+/g)];
+  for (let i = 0; i < toks.length; i++) {
+    let j_ = '';
+    for (let j = i; j < toks.length && j < i + 3; j++) {
+      j_ += toks[j][0].toUpperCase();
+      if (j_.length > 7) break;
+      if (j_.length === 7 && /^[A-Z]{2}\d{3}[A-Z]{2}$/.test(j_) && parsePlate(j_)?.value === j_)
+        return { p: j_, s: toks[i].index, e: toks[j].index + toks[j][0].length };
+    }
+  }
+  return null;
+}
+function parseTextLines(lines) {
+  const ne = lines.filter(l => l.trim());
+  if (!ne.length) return [];
+  for (const d of ['\t', ';', '|']) {
+    if (ne.filter(l => l.includes(d)).length >= ne.length / 2) {
+      const rows = parseSheet(ne.map(l => l.split(d).map(c => c.trim())));
+      if (rows.length) return rows;
+    }
+  }
+  const out = []; let cur = null;
+  const flush = () => { if (cur) out.push(cur); cur = null; };
+  for (const line of lines) {
+    if (!line.trim()) { flush(); continue; }
+    const hit = plateInText(line);
+    if (hit) {
+      flush();
+      const rest = (line.slice(0, hit.s) + ' ' + line.slice(hit.e)).replace(/^\s*(targa|plate|n\.?\s*targa)\s*[:=-]?\s*/i, '')
+        .replace(/^[\s,;:|\-–]+|[\s,;:|\-–]+$/g, '').replace(/\s{2,}/g, ' ');
+      cur = { p: hit.p, f: rest ? [['Dettagli', rest]] : [] };
+      continue;
+    }
+    const kv = line.match(/^\s*([^:]{1,40}?)\s*[:=]\s*(.+?)\s*$/);
+    if (cur && kv) cur.f.push([kv[1], kv[2]]);
+  }
+  flush();
+  return out;
+}
+let pdfjs = null;
+async function pdfLines(buf) {
+  if (!pdfjs) { pdfjs = await import(abs('lib/pdf.min.mjs')); pdfjs.GlobalWorkerOptions.workerSrc = abs('lib/pdf.worker.min.mjs'); }
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+  const lines = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const items = (await (await doc.getPage(n)).getTextContent()).items.filter(i => i.str.trim());
+    const rows = new Map();
+    for (const it of items) { const y = Math.round(it.transform[5] / 3); (rows.get(y) || rows.set(y, []).get(y)).push(it); }
+    for (const y of [...rows.keys()].sort((a, b) => b - a)) {
+      let line = '', right = null;
+      for (const it of rows.get(y).sort((a, b) => a.transform[4] - b.transform[4])) {
+        const x = it.transform[4], h = Math.abs(it.transform[3]) || 10;
+        if (right !== null) line += x - right > h * 1.2 ? '\t' : ' ';
+        line += it.str.trim(); right = x + it.width;
+      }
+      lines.push(line.replace(/ {2,}/g, ' '));
+    }
+    lines.push('');
+  }
+  return lines;
+}
+function docxLines(buf) {
+  const cfb = XLSX.CFB.read(new Uint8Array(buf), { type: 'array' });
+  const i = cfb.FullPaths.findIndex(n => /(^|\/)word\/document\.xml$/i.test(n));
+  const f = i >= 0 ? cfb.FileIndex[i] : null;
+  if (!f) throw new Error('no document.xml');
+  const xml = new DOMParser().parseFromString(new TextDecoder().decode(f.content), 'application/xml');
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const txt = el => [...el.getElementsByTagNameNS(W, 't')].map(t => t.textContent).join('');
+  const body = xml.getElementsByTagNameNS(W, 'body')[0];
+  const lines = [];
+  for (const el of body ? body.children : []) {
+    if (el.localName === 'tbl') {
+      for (const tr of el.getElementsByTagNameNS(W, 'tr')) lines.push([...tr.children].filter(c => c.localName === 'tc').map(txt).join('\t'));
+      lines.push('');
+    } else lines.push(txt(el));
+  }
+  return lines;
+}
+function jsonRows(text) {
+  const d = JSON.parse(text);
+  const str = v => v && typeof v === 'object' ? JSON.stringify(v) : String(v ?? '');
+  if (Array.isArray(d)) {
+    const objs = d.filter(o => o && typeof o === 'object' && !Array.isArray(o));
+    const keys = [...new Set(objs.flatMap(o => Object.keys(o)))];
+    return parseSheet([keys, ...objs.map(o => keys.map(k => str(o[k])))]);
+  }
+  if (d && typeof d === 'object') return Object.entries(d).filter(([k]) => norm(k).length >= 5)
+    .map(([k, v]) => ({ p: norm(k), f: v && typeof v === 'object' ? Object.entries(v).map(([a, b]) => [a, str(b)]) : [['Dettagli', str(v)]] }));
+  return [];
+}
+const decodeText = buf => { try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('latin1').decode(buf); } };
+async function readRows(file) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase(), buf = await file.arrayBuffer();
+  if (ext === 'pdf') return parseTextLines(await pdfLines(buf));
+  if (ext === 'docx') return parseTextLines(docxLines(buf));
+  if (ext === 'json') return jsonRows(decodeText(buf));
+  if (ext === 'txt') return parseTextLines(decodeText(buf).split(/\r?\n/));
+  if (ext === 'doc') throw new Error('doc');
+  const wb = XLSX.read(buf, { type: 'array', cellDates: true, dateNF: 'dd/mm/yyyy' });
+  let rows = [];
+  for (const name of wb.SheetNames) rows = rows.concat(parseSheet(XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '' })));
+  return rows;
+}
+async function importArchive(file) {
+  const msg = document.getElementById('arcMsg');
+  msg.textContent = 'Importazione…';
+  try {
+    const rows = await readRows(file);
+    if (!rows.length) { msg.textContent = 'Nessuna targa trovata nel file'; return; }
+    arcs = arcs.filter(a => a.name !== file.name);
+    arcs.push({ id: Date.now(), name: file.name, t: Date.now(), rows });
+    if (!saveArcs()) { arcs.pop(); msg.textContent = 'File troppo grande per il browser'; return; }
+    msg.textContent = `${rows.length} targhe importate`;
+    renderArcs(); renderHist();
+  } catch (e) {
+    console.log('import error', e);
+    msg.textContent = /\.doc$/i.test(file.name) ? 'Salva il file come .docx' : 'File non leggibile';
+  }
+}
+
+
+function findMine(plate) {
+  const k = norm(plate), res = [];
+  for (const a of arcs) for (const r of a.rows) if (r.p === k || parsePlate(r.p)?.value === k) res.push({ file: a.name, f: r.f });
+  return res;
+}
+function renderArcs() {
+  const ul = document.getElementById('arcs');
+  ul.innerHTML = arcs.map(a => `<li><span class="fic">${IC.file}</span><span class="m"><b>${esc(a.name)}</b><small>${a.rows.length} targhe · ${esc(fmt(a.t))}</small></span><button class="icon" data-del="${a.id}" aria-label="Elimina ${esc(a.name)}">${IC.trash}</button></li>`).join('');
+  ul.hidden = !arcs.length;
+  document.getElementById('arcEmpty').hidden = arcs.length > 0;
+}
+document.getElementById('arcIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importArchive(f); });
+document.getElementById('arcs').addEventListener('click', e => {
+  const b = e.target.closest('button[data-del]'); if (!b) return;
+  arcs = arcs.filter(a => String(a.id) !== b.dataset.del); saveArcs(); renderArcs(); renderHist();
+  document.getElementById('arcMsg').textContent = 'Archivio eliminato';
+});
+const mineHtml = m => m.map(x => `<div class="mine"><h4>${IC.user}Dai tuoi archivi</h4><dl>${x.f.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><div class="src">${esc(x.file)}</div></div>`).join('');
+
+// ---------- Scheda risultato ----------
+const out = document.getElementById('out');
+const PORTALE = 'https://www.ilportaledellautomobilista.it/';
+function showResult(plate, cands) {
+  go('scan', true);
+  stopLive();
+  const mine = findMine(plate);
+  const others = (cands || []).filter(c => c !== plate);
+  out.innerHTML = `<div class="card res">
+    ${plateHtml(plate)}
+    ${others.length ? `<div class="alts">Oppure: ${others.map(c => `<button data-p="${esc(c)}">${esc(display(c))}</button>`).join('')}</div>` : ''}
+    ${mine.length ? mineHtml(mine) : '<p class="none">Non è nei tuoi archivi</p>'}
+    <div class="checks">
+      <h4>Controlli ufficiali gratuiti</h4>
+      <a class="chk" href="${PORTALE}" target="_blank" rel="noopener" data-copy="${esc(plate)}">${IC.shield}<span>Assicurazione (RCA)</span>${IC.ext}</a>
+      <a class="chk" href="${PORTALE}" target="_blank" rel="noopener" data-copy="${esc(plate)}">${IC.wrench}<span>Revisione</span>${IC.ext}</a>
+      <small>Portale dell'Automobilista · la targa viene copiata</small>
+    </div>
+    <button class="btn ghost wide" id="again" type="button">Nuova scansione</button>
+  </div>`;
+  addHist(plate);
+  out.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+const showMsg = (title, text) => { out.innerHTML = `<div class="card msg"><b>${esc(title)}</b>${esc(text)}</div>`; };
+
+// ---------- OCR con Tesseract (tutto nel browser) ----------
+const lens = document.getElementById('lens');
+let workerP = null, progress = () => {};
+const abs = p => new URL(p, location.href).href;
+function getWorker() {
+  if (!workerP) workerP = Tesseract.createWorker('eng', 1, {
+    workerPath: abs('lib/worker-wrap.js'), corePath: abs('lib/'), langPath: abs('lang'),
+    gzip: true, workerBlobURL: false,
+    logger: m => progress(m)
+  }).then(async w => { await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ' }); return w; });
+  return workerP;
+}
+
+function loadImage(file) {
+  return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = rej; img.src = URL.createObjectURL(file); });
+}
+// Ritaglio + scala di grigi con contrasto: aiuta molto l'OCR sulle targhe.
+function crop(img, x, y, w, h, maxW) {
+  const s = Math.min(1, maxW / w), c = document.createElement('canvas');
+  c.width = Math.round(w * s); c.height = Math.round(h * s);
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < p.length; i += 4) { const v = (p[i] * 3 + p[i + 1] * 6 + p[i + 2]) / 10; p[i] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+  const k = 255 / Math.max(1, hi - lo);
+  for (let i = 0; i < p.length; i += 4) { const v = (p[i] - lo) * k; p[i] = p[i + 1] = p[i + 2] = v; }
+  g.putImageData(d, 0, 0);
+  return c;
+}
+
+
+
+// Cerca targhe in una o più immagini, dalla più veloce alla più completa.
+async function readPlates(passes) {
+  const w = await getWorker();
+  const found = new Map();
+  for (const [canvas, psm] of passes) {
+    await w.setParameters({ tessedit_pageseg_mode: psm });
+    const { data } = await w.recognize(canvas);
+    const lines = String(data.text || '').split('\n');
+    const all = [...lines, ...lines.slice(1).map((l, i) => lines[i] + l)];
+    for (const l of all) { const p = parsePlate(l); if (p && (!found.has(p.value) || found.get(p.value) > p.score)) found.set(p.value, p.score); }
+    if ([...found.values()].some(s => s === 0)) break;
+  }
+  return [...found.entries()].sort((a, b) => a[1] - b[1]).map(e => e[0]).slice(0, 4);
+}
+const fullPasses = (src, W, H) => [
+  [crop(src, W * 0.05, H * 0.30, W * 0.9, H * 0.40, 1400), '7'],
+  [crop(src, W * 0.05, H * 0.30, W * 0.9, H * 0.40, 1400), '11'],
+  [crop(src, 0, 0, W, H, 1600), '11'],
+];
+
+let busy = false;
+function overlay(text) {
+  const box = document.createElement('div'); box.className = 'busy';
+  box.innerHTML = '<div><span class="bt"></span><div class="bar"><i></i></div></div>';
+  box.querySelector('.bt').textContent = text;
+  lens.append(box);
+  const bt = box.querySelector('.bt'), bp = box.querySelector('i');
+  progress = m => { bt.textContent = m.status === 'recognizing text' ? 'Lettura in corso…' : 'Preparazione…'; bp.style.width = Math.round((m.progress || 0) * 100) + '%'; };
+  return box;
+}
+async function scan(file) {
+  if (!file || busy) return;
+  busy = true; stopLive();
+  const img = await loadImage(file).catch(() => null);
+  if (!img) { busy = false; showMsg('Immagine non valida', 'Prova con un\'altra foto.'); return; }
+  lens.querySelector(':scope > img')?.remove();
+  document.getElementById('hint').hidden = true;
+  const shown = new Image(); shown.src = img.src; shown.alt = ''; lens.prepend(shown);
+  const box = overlay('Lettura in corso…');
+  out.innerHTML = '';
+  try {
+    const cands = await readPlates(fullPasses(img, img.naturalWidth, img.naturalHeight));
+    if (!cands.length) showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.');
+    else showResult(cands[0], cands);
+  } catch (e) { console.log('OCR error', e); showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
+  finally { box.remove(); busy = false; progress = () => {}; }
+}
+
+// ---------- Fotocamera dal vivo ----------
+const video = document.getElementById('video');
+let stream = null, liveOn = false, lastRead = '', hits = 0;
+async function startLive() {
+  if (!navigator.mediaDevices?.getUserMedia) return false;
+  try {
+    stream = stream || await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  } catch (e) { console.log('camera', e); return false; }
+  video.srcObject = stream; await video.play().catch(() => {});
+  lens.querySelector(':scope > img')?.remove();
+  lens.classList.add('live'); document.getElementById('hint').hidden = false;
+  document.getElementById('hint').textContent = 'Inquadra la targa';
+  liveOn = true; lastRead = ''; hits = 0;
+  liveLoop();
+  return true;
+}
+function stopLive() { liveOn = false; }
+function closeCamera() { stopLive(); stream?.getTracks().forEach(t => t.stop()); stream = null; lens.classList.remove('live'); }
+// Legge solo la fascia del mirino, più volte al secondo; conferma dopo 2 letture uguali.
+async function liveLoop() {
+  while (liveOn) {
+    if (!busy && video.videoWidth) {
+      busy = true;
+      try {
+        const W = video.videoWidth, H = video.videoHeight;
+        const cands = await readPlates([[crop(video, W * 0.05, H * 0.33, W * 0.9, H * 0.34, 1200), '7']]);
+        const p = cands[0];
+        if (p) {
+          hits = p === lastRead ? hits + 1 : 1; lastRead = p;
+          document.getElementById('hint').textContent = display(p);
+          if (hits >= 2 && liveOn) { navigator.vibrate?.(60); showResult(p); }
+        }
+      } catch (e) { console.log('live OCR', e); }
+      finally { busy = false; }
+    }
+    await new Promise(r => setTimeout(r, 250));
+  }
+}
+// Il pulsante di scatto, con la fotocamera attiva, analizza a fondo il fotogramma.
+async function snapLive() {
+  if (busy || !video.videoWidth) return;
+  stopLive(); while (busy) await new Promise(r => setTimeout(r, 50));
+  busy = true;
+  const W = video.videoWidth, H = video.videoHeight, c = document.createElement('canvas');
+  c.width = W; c.height = H; c.getContext('2d').drawImage(video, 0, 0);
+  const box = overlay('Lettura in corso…');
+  try {
+    const cands = await readPlates(fullPasses(c, W, H));
+    if (!cands.length) { showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.'); liveOn = true; liveLoop(); }
+    else showResult(cands[0], cands);
+  } catch (e) { showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
+  finally { box.remove(); busy = false; progress = () => {}; }
+}
+
+// ---------- Navigazione ----------
+const VIEWS = { scan: 'scansiona', archivi: 'archivi', storico: 'storico' };
+function go(v, push) {
+  if (v !== 'scan') closeCamera();
+  else if (!liveOn && !out.innerHTML && !document.hidden) setTimeout(() => startLive(), 0);
+  for (const k of Object.keys(VIEWS)) document.getElementById('v-' + k).hidden = k !== v;
+  for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.dataset.v === v), a.dataset.v === v && a.setAttribute('aria-current', 'page');
+  if (push && location.hash !== '#' + VIEWS[v]) history.replaceState(null, '', '#' + VIEWS[v]);
+}
+const fromHash = () => go(Object.keys(VIEWS).find(k => '#' + VIEWS[k] === location.hash) || 'scan');
+addEventListener('hashchange', fromHash);
+
+for (const id of ['shot', 'pick']) document.getElementById(id).addEventListener('change', e => { scan(e.target.files[0]); e.target.value = ''; });
+// Con la fotocamera dal vivo lo scatto analizza il fotogramma invece di aprire l'app Fotocamera.
+document.querySelector('.shutter').addEventListener('click', e => { if (lens.classList.contains('live')) { e.preventDefault(); snapLive(); } });
+out.addEventListener('click', e => {
+  const c = e.target.closest('[data-copy]');
+  if (c) { navigator.clipboard?.writeText(c.dataset.copy).catch(() => {}); }
+  if (e.target.closest('#again')) { out.innerHTML = ''; scrollTo(0, 0); startLive().then(ok => { if (!ok) document.getElementById('hint').hidden = false; }); }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) closeCamera(); else if (!out.innerHTML && location.hash !== '#archivi' && location.hash !== '#storico') startLive(); });
+document.getElementById('kbd').addEventListener('click', () => {
+  const f = document.getElementById('manual'); f.hidden = !f.hidden;
+  if (!f.hidden) document.getElementById('plateIn').focus();
+});
+document.getElementById('manual').addEventListener('submit', e => {
+  e.preventDefault();
+  const inp = document.getElementById('plateIn'), p = parsePlate(inp.value);
+  if (!p) { showMsg('Targa non valida', 'Formato AA 000 AA oppure AA 00000.'); return; }
+  inp.value = ''; showResult(p.value);
+});
+document.getElementById('clearHist').addEventListener('click', () => { hist = []; saveHist(); renderHist(); });
+document.addEventListener('click', e => { const b = e.target.closest('button[data-p]'); if (b) { location.hash = '#scansiona'; showResult(b.dataset.p); } });
+renderArcs();
+renderHist();
+fromHash();
+setTimeout(() => getWorker().catch(() => {}), 800);
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai') && !location.hostname.includes('claudeusercontent')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
