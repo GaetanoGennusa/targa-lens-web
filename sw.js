@@ -1,5 +1,5 @@
 // Funziona anche offline: tutti i file dell'app restano in cache.
-const CACHE = 'targa-lens-v1';
+const CACHE = 'targa-lens-v2';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'lib/tesseract.min.js', 'lib/worker.min.js', 'lib/worker-wrap.js',
