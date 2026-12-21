@@ -258,7 +258,7 @@ function renderHist() {
   document.getElementById('hist').innerHTML = hist.map(h => {
     const mine = findMine(h.plate);
     const pick = mine.length ? ownerField(mine[0].f) : null;
-    const title = pick ? pick[1] : 'Non in archivio';
+    const title = pick ? pick[1] : mine.length ? 'Nei tuoi archivi' : 'Non in archivio';
     return `<li><button class="open" data-p="${esc(h.plate)}">${plateHtml(h.plate, true)}<span class="m"><b>${esc(title)}</b><small>${esc(when(h.t))}</small></span>${IC.chev}</button></li>`;
   }).join('');
   document.getElementById('hist').hidden = !hist.length;
@@ -323,7 +323,7 @@ function parseSheet(rows) {
 // Il campo da mostrare come titolo: nome/proprietario, altrimenti il primo testo che non è un numero.
 function ownerField(f) {
   return f.find(([k]) => /propriet|nome|intestat|cliente|titolare|owner|name|deputat|dipendent|condomin|socio|utente/i.test(k))
-    || f.find(([k, v]) => k !== 'Altre targhe' && /[A-Za-zÀ-ÿ]{2}/.test(v) && !/^\d+([.,]\d+)?$/.test(v)) || f[0];
+    || f.find(([k, v]) => k !== 'Altre targhe' && /[A-Za-zÀ-ÿ]{2}/.test(v) && !/^\d+([.,]\d+)?$/.test(v)) || f.find(([k]) => k !== 'Altre targhe') || null;
 }
 // Testo libero (TXT, PDF, Word): prima come tabella con separatori,
 // altrimenti riga per riga cercando le targhe e le righe "Chiave: valore".
@@ -853,7 +853,7 @@ function tagHtml(plate) {
   let body = '<span class="who no">Non è nei tuoi archivi</span>';
   if (mine.length) {
     const f = mine[0].f, pick = ownerField(f);
-    body = `<span class="who">${esc(pick[1])}</span>` + f.filter(x => x !== pick && !/^(n\.?|n°|nr\.?|num\.?|#|id)$/i.test(x[0])).slice(0, 2).map(([k, v]) => `<span class="row"><b>${esc(k)}:</b> ${esc(v)}</span>`).join('');
+    body = `<span class="who">${esc(pick ? pick[1] : 'Nei tuoi archivi')}</span>` + f.filter(x => x !== pick && !/^(n\.?|n°|nr\.?|num\.?|#|id)$/i.test(x[0])).slice(0, 2).map(([k, v]) => `<span class="row"><b>${esc(k)}:</b> ${esc(v)}</span>`).join('');
   }
   const note = readAs[plate] && mine.length ? `<span class="row">Letta come ${esc(display(readAs[plate]))}: controlla la targa</span>` : '';
   return plateHtml(plate, true) + body + note + `<span class="more">Dettagli e controlli${IC.chev}</span>`;
