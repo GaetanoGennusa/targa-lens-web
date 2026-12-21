@@ -257,7 +257,7 @@ function when(t) {
 function renderHist() {
   document.getElementById('hist').innerHTML = hist.map(h => {
     const mine = findMine(h.plate);
-    const pick = mine.length ? (mine[0].f.find(([k]) => /propriet|nome|intestat|cliente|titolare|owner|name/i.test(k)) || mine[0].f[0]) : null;
+    const pick = mine.length ? ownerField(mine[0].f) : null;
     const title = pick ? pick[1] : 'Non in archivio';
     return `<li><button class="open" data-p="${esc(h.plate)}">${plateHtml(h.plate, true)}<span class="m"><b>${esc(title)}</b><small>${esc(when(h.t))}</small></span>${IC.chev}</button></li>`;
   }).join('');
@@ -272,36 +272,58 @@ let arcs = [];
 try { arcs = JSON.parse(localStorage.getItem(AKEY) || '[]'); } catch (e) { arcs = []; }
 const saveArcs = () => { try { localStorage.setItem(AKEY, JSON.stringify(arcs)); return true; } catch (e) { return false; } };
 const norm = v => { const c = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return c; };
-const PLATE_HDR = /^(targa|targhe|n\.?\s*targa|numero\s*targa|plate|license\s*plate|targa\s*veicolo)$/i;
+const PLATE_HDR = /targa|targhe|plate|immatricolaz/i;
 // Trova la riga d'intestazione e la colonna della targa in un foglio.
+// Targa contenuta in una cella: "AB123CD", "ab 123 cd", "AB-123-CD", "AB123CD (furgone)".
+function plateKey(c) {
+  const k = norm(c);
+  if (k.length === 7) { const p = parsePlate(k); if (p && p.score <= 2) return p.value; }
+  const m = String(c ?? '').toUpperCase().match(/(?:^|[^A-Z0-9])([A-Z]{2})\s*[-.•·]?\s*(\d{3})\s*[-.•·]?\s*([A-Z]{2})(?![A-Z0-9])/);
+  if (m) { const p = parsePlate(m[1] + m[2] + m[3]); if (p && p.score === 0) return p.value; }
+  return null;
+}
+// Tutte le targhe di una cella (anche due nella stessa cella) e l'eventuale nota, es. "(figlia)".
+function plateKeys(c) {
+  const t = String(c ?? ''), k = plateKey(t);
+  if (!k) return { keys: [], note: '' };
+  const keys = [], re = /(?:^|[^A-Z0-9])([A-Z]{2})\s*[-.•·]?\s*(\d{3})\s*[-.•·]?\s*([A-Z]{2})(?![A-Z0-9])/g;
+  let note = t.toUpperCase();
+  for (const m of t.toUpperCase().matchAll(re)) { const p = parsePlate(m[1] + m[2] + m[3]); if (p && p.score === 0) { keys.push(p.value); note = note.replace(m[0].trim(), ' '); } }
+  if (!keys.length) keys.push(k), note = '';
+  note = note.replace(/[()\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+  return { keys: [...new Set(keys)], note: /[A-Z]{2}/.test(note) ? t.replace(/.*?\(([^)]*)\).*/, '$1').trim() || note.toLowerCase() : '' };
+}
 function parseSheet(rows) {
-  rows = rows.filter(r => r.some(c => String(c ?? '').trim() !== ''));
+  rows = rows.map(r => r.map(c => String(c ?? '').trim())).filter(r => r.some(c => c !== ''));
   if (!rows.length) return [];
-  let hdr = -1, col = -1;
-  for (let i = 0; i < Math.min(10, rows.length) && hdr < 0; i++)
-    rows[i].forEach((c, j) => { if (hdr < 0 && PLATE_HDR.test(String(c ?? '').trim())) { hdr = i; col = j; } });
-  if (col < 0) {
-    // Nessuna intestazione "Targa": scelgo la colonna con più targhe valide.
-    const width = Math.max(...rows.map(r => r.length));
-    let best = 0;
-    for (let j = 0; j < width; j++) {
-      const n = rows.filter(r => parsePlate(r[j] ?? '')?.score === 0).length;
-      if (n > best) { best = n; col = j; }
-    }
-    if (col < 0) return [];
-    // L'intestazione è la riga subito sopra la prima targa (se c'è).
-    hdr = rows.findIndex(r => { const k = norm(r[col]); return parsePlate(k)?.value === k; }) - 1;
-  }
-  const head = hdr >= 0 ? rows[hdr].map((h, j) => String(h ?? '').trim() || `Colonna ${j + 1}`) : rows[0].map((_, j) => `Colonna ${j + 1}`);
+  // Le targhe possono stare in più colonne (es. "Targa 1", "Targa 2" e altre senza nome):
+  // ogni cella che contiene una targa diventa una voce, con i dati non-targa della stessa riga.
+  const first = rows.findIndex(r => r.some(c => plateKey(c)));
+  if (first < 0) return [];
+  let hdr = -1;
+  for (let i = first - 1; i >= 0 && i >= first - 5; i--) if (rows[i].some(c => PLATE_HDR.test(c))) { hdr = i; break; }
+  if (hdr < 0 && first > 0 && rows[first - 1].filter(c => c).length >= 2 && !rows[first - 1].some(c => plateKey(c))) hdr = first - 1;
+  const head = hdr >= 0 ? rows[hdr] : [];
   const out = [];
-  for (const r of rows.slice(hdr + 1)) {
-    const key = norm(r[col]);
-    if (key.length < 5) continue;
+  for (const r of rows.slice(Math.max(hdr + 1, first))) {
+    const cells = r.map(c => plateKeys(c));
+    if (!cells.some(c => c.keys.length)) continue;
     const fields = [];
-    r.forEach((v, j) => { if (j !== col && String(v ?? '').trim() !== '') fields.push([head[j] || `Colonna ${j + 1}`, String(v).trim()]); });
-    out.push({ p: key, f: fields });
+    r.forEach((v, j) => { if (!cells[j].keys.length && v !== '' && !/^[-–—.\s]+$/.test(v)) fields.push([head[j] || (/^[A-Z]{2}\s*[-.]?\s*\d/i.test(v) ? 'Targa incompleta' : `Colonna ${j + 1}`), v]); });
+    const all = [...new Set(cells.flatMap(c => c.keys))];
+    for (const c of cells) for (const k of c.keys) {
+      const others = all.filter(x => x !== k), f = [...fields];
+      if (c.note) f.push(['Nota', c.note]);
+      if (others.length) f.push(['Altre targhe', others.map(display).join(', ')]);
+      if (!out.some(o => o.p === k && o.f.length === f.length && o.f.every((x, i) => x[1] === f[i][1]))) out.push({ p: k, f });
+    }
   }
   return out;
+}
+// Il campo da mostrare come titolo: nome/proprietario, altrimenti il primo testo che non è un numero.
+function ownerField(f) {
+  return f.find(([k]) => /propriet|nome|intestat|cliente|titolare|owner|name|deputat|dipendent|condomin|socio|utente/i.test(k))
+    || f.find(([k, v]) => k !== 'Altre targhe' && /[A-Za-zÀ-ÿ]{2}/.test(v) && !/^\d+([.,]\d+)?$/.test(v)) || f[0];
 }
 // Testo libero (TXT, PDF, Word): prima come tabella con separatori,
 // altrimenti riga per riga cercando le targhe e le righe "Chiave: valore".
@@ -428,6 +450,29 @@ async function importArchive(file) {
 }
 
 
+// Se l'OCR sbaglia un carattere (es. M letta H) ma la targa è quasi uguale a UNA sola
+// targa dei tuoi archivi, uso quella e lo segnalo ("letta come ...").
+const CONF = ['MHNW', '4A1', '8B63', '0DOQC', '5S', '2Z', '7T1', 'EF', 'KX', 'VY', 'UV', 'GC6', 'PR'];
+const confusable = (a, b) => CONF.some(g => g.includes(a) && g.includes(b));
+const readAs = {};
+let keyCache = null, keySig = '';
+function arcKeys() {
+  const sig = arcs.map(a => a.id + ':' + a.rows.length).join(',');
+  if (sig !== keySig) { keySig = sig; keyCache = [...new Set(arcs.flatMap(a => a.rows.map(r => parsePlate(r.p)?.value || r.p)))]; }
+  return keyCache;
+}
+function resolvePlate(p) {
+  if (!p || !arcs.length || findMine(p).length) return p;
+  let best = null, bestCost = 9, tie = false;
+  for (const k of arcKeys()) {
+    if (k.length !== p.length) continue;
+    let cost = 0;
+    for (let i = 0; i < k.length && cost < 9; i++) if (k[i] !== p[i]) cost += confusable(k[i], p[i]) ? 1 : 2;
+    if (cost < bestCost) { best = k; bestCost = cost; tie = false; } else if (cost === bestCost) tie = true;
+  }
+  if (best && !tie && bestCost <= 2) { readAs[best] = p; return best; }
+  return p;
+}
 function findMine(plate) {
   const k = norm(plate), res = [];
   for (const a of arcs) for (const r of a.rows) if (r.p === k || parsePlate(r.p)?.value === k) res.push({ file: a.name, f: r.f });
@@ -807,10 +852,11 @@ function tagHtml(plate) {
   const mine = findMine(plate);
   let body = '<span class="who no">Non è nei tuoi archivi</span>';
   if (mine.length) {
-    const f = mine[0].f, pick = f.find(([k]) => /propriet|nome|intestat|cliente|titolare|owner|name/i.test(k)) || f[0];
-    body = `<span class="who">${esc(pick[1])}</span>` + f.filter(x => x !== pick).slice(0, 2).map(([k, v]) => `<span class="row"><b>${esc(k)}:</b> ${esc(v)}</span>`).join('');
+    const f = mine[0].f, pick = ownerField(f);
+    body = `<span class="who">${esc(pick[1])}</span>` + f.filter(x => x !== pick && !/^(n\.?|n°|nr\.?|num\.?|#|id)$/i.test(x[0])).slice(0, 2).map(([k, v]) => `<span class="row"><b>${esc(k)}:</b> ${esc(v)}</span>`).join('');
   }
-  return plateHtml(plate, true) + body + `<span class="more">Dettagli e controlli${IC.chev}</span>`;
+  const note = readAs[plate] && mine.length ? `<span class="row">Letta come ${esc(display(readAs[plate]))}: controlla la targa</span>` : '';
+  return plateHtml(plate, true) + body + note + `<span class="more">Dettagli e controlli${IC.chev}</span>`;
 }
 // Posiziona la scheda sopra la targa: line è in coordinate della foto/fotogramma (W x H),
 // mostrato a tutto riquadro con object-fit: cover.
@@ -850,13 +896,13 @@ async function scan(file) {
   lens.querySelector(':scope > img')?.remove();
   document.getElementById('hint').hidden = true;
   const shown = new Image(); shown.src = img.src; shown.alt = ''; lens.prepend(shown);
-  closeCamera(); lens.classList.add('photo');
+  pauseCamera(); lens.classList.add('photo');
   const box = overlay('Lettura in corso…');
   out.innerHTML = '';
   try {
     const cands = await readPhoto(img, img.naturalWidth, img.naturalHeight);
     if (!cands.length) showMsg('Nessuna targa trovata', 'Prova con una foto più vicina alla targa.');
-    else showTag(cands[0], readPhoto.where?.[cands[0]], img.naturalWidth, img.naturalHeight, cands);
+    else showTag(resolvePlate(cands[0]), readPhoto.where?.[cands[0]], img.naturalWidth, img.naturalHeight, cands.map(resolvePlate));
   } catch (e) { console.log('OCR error', e); showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
   finally { box.remove(); busy = scanning = false; progress = () => {}; }
 }
@@ -868,6 +914,8 @@ async function startLive() {
   if (!navigator.mediaDevices?.getUserMedia || scanning || out.innerHTML) return false;
   if (liveOn) return true;
   try {
+    // Riuso sempre la stessa fotocamera già aperta: così il permesso viene chiesto una volta sola.
+    if (stream && !stream.getVideoTracks().some(t => t.readyState === 'live')) stream = null;
     stream = stream || await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   } catch (e) { console.log('camera', e); return false; }
   video.srcObject = stream; await video.play().catch(() => {});
@@ -880,7 +928,11 @@ async function startLive() {
   return true;
 }
 function stopLive() { liveOn = false; }
-function closeCamera() { stopLive(); stream?.getTracks().forEach(t => t.stop()); stream = null; lens.classList.remove('live'); }
+// Mette in pausa senza spegnere la fotocamera (niente nuova richiesta di permesso alla ripresa).
+function pauseCamera() { stopLive(); video.pause(); lens.classList.remove('live'); }
+// Spegne davvero la fotocamera: solo quando l'app resta in secondo piano a lungo.
+function closeCamera() { pauseCamera(); stream?.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
+let offTimer = null;
 // Legge solo la fascia del mirino, più volte al secondo; conferma dopo 2 letture uguali.
 async function liveLoop() {
   while (liveOn) {
@@ -889,7 +941,7 @@ async function liveLoop() {
       try {
         const W = video.videoWidth, H = video.videoHeight;
         const sg = plateCandidates(video, W, H, 1)[0];
-        const p = sg ? await readSegment(sg) : (await readPlates([[crop(video, W * 0.05, H * 0.33, W * 0.9, H * 0.34, 1200), '7']]))[0];
+        const p = resolvePlate(sg ? await readSegment(sg) : (await readPlates([[crop(video, W * 0.05, H * 0.33, W * 0.9, H * 0.34, 1200), '7']]))[0]);
         if (p) {
           hits = p === lastRead ? hits + 1 : 1; lastRead = p;
           document.getElementById('hint').textContent = display(p);
@@ -914,7 +966,7 @@ async function snapLive() {
   try {
     const cands = await readPhoto(c, W, H);
     if (!cands.length) showMsg('Nessuna targa trovata', 'Avvicinati e tieni la targa dritta.');
-    else { showTag(cands[0], readPhoto.where?.[cands[0]], W, H, cands); lastRead = cands[0]; hits = 2; }
+    else { const rp = resolvePlate(cands[0]); showTag(rp, readPhoto.where?.[cands[0]], W, H, cands.map(resolvePlate)); lastRead = rp; hits = 2; }
     liveOn = true; liveLoop();
   } catch (e) { showMsg('Lettura non disponibile', 'Scrivi la targa a mano.'); }
   finally { box.remove(); busy = false; progress = () => {}; }
@@ -923,7 +975,7 @@ async function snapLive() {
 // ---------- Navigazione ----------
 const VIEWS = { scan: 'scansiona', archivi: 'archivi', storico: 'storico' };
 function go(v, push) {
-  if (v !== 'scan') closeCamera();
+  if (v !== 'scan') pauseCamera();
   else if (!liveOn && !out.innerHTML && !document.hidden && !lens.classList.contains('photo')) setTimeout(() => startLive(), 0);
   for (const k of Object.keys(VIEWS)) document.getElementById('v-' + k).hidden = k !== v;
   for (const a of document.querySelectorAll('nav a')) a.toggleAttribute('aria-current', a.dataset.v === v), a.dataset.v === v && a.setAttribute('aria-current', 'page');
@@ -950,7 +1002,8 @@ out.addEventListener('click', e => {
 });
 // Al ritorno dalla galleria non riaccendo subito la fotocamera: prima arriva la foto scelta.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { closeCamera(); return; }
+  if (document.hidden) { pauseCamera(); clearTimeout(offTimer); offTimer = setTimeout(closeCamera, 5 * 60 * 1000); return; }
+  clearTimeout(offTimer);
   const resume = () => { if (!scanning && !out.innerHTML && !lens.classList.contains('photo') && location.hash !== '#archivi' && location.hash !== '#storico') startLive(); };
   if (picking) setTimeout(() => { picking = false; resume(); }, 1500); else resume();
 });
