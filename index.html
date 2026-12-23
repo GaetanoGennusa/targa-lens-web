@@ -860,8 +860,12 @@ function tagHtml(plate) {
 }
 // Posiziona la scheda sopra la targa: line è in coordinate della foto/fotogramma (W x H),
 // mostrato a tutto riquadro con object-fit: cover.
-function showTag(plate, line, W, H, cands) {
-  if (plate !== tagPlate) { tagEl.innerHTML = tagHtml(plate); tagPlate = plate; addHist(plate); navigator.vibrate?.(60); }
+// confirmed = false: scheda mostrata subito ma non ancora confermata (non va nello storico finché
+// una seconda lettura non la conferma; se la lettura cambia, la scheda viene sostituita).
+let tagSaved = false;
+function showTag(plate, line, W, H, cands, confirmed = true) {
+  if (plate !== tagPlate) { tagEl.innerHTML = tagHtml(plate); tagPlate = plate; tagSaved = false; navigator.vibrate?.(60); }
+  if (confirmed && !tagSaved) { addHist(plate); tagSaved = true; }
   tagCands = cands || [plate]; tagSeen = Date.now();
   tagEl.hidden = false; lens.classList.add('found');
   const ew = lens.clientWidth, eh = lens.clientHeight, tw = tagEl.offsetWidth, th = tagEl.offsetHeight;
@@ -941,18 +945,22 @@ async function liveLoop() {
       try {
         const W = video.videoWidth, H = video.videoHeight;
         const sg = plateCandidates(video, W, H, 1)[0];
-        const p = resolvePlate(sg ? await readSegment(sg) : (await readPlates([[crop(video, W * 0.05, H * 0.33, W * 0.9, H * 0.34, 1200), '7']]))[0]);
+        const raw = sg ? await readSegment(sg) : (await readPlates([[crop(video, W * 0.05, H * 0.33, W * 0.9, H * 0.34, 1200), '7']]))[0];
+        const p = resolvePlate(raw);
+        if (p && tagPlate && !tagSaved && p !== tagPlate) hideTag(); // prima lettura smentita
         if (p) {
           hits = p === lastRead ? hits + 1 : 1; lastRead = p;
           document.getElementById('hint').textContent = display(p);
-          // Confermata con 2 letture uguali: la scheda resta sopra la targa e la segue.
-          if (liveOn && (hits >= 2 || p === tagPlate)) showTag(p, sg?.line, W, H);
+          // Letta esattamente come una targa del tuo elenco: la scheda appare subito.
+          // Negli altri casi (targa non in elenco o corretta di un carattere) servono 2 letture uguali.
+          const inList = p === raw && findMine(p).length > 0;
+          if (liveOn && (hits >= 2 || inList || p === tagPlate)) showTag(p, sg?.line, W, H, null, hits >= 2);
         }
         if (tagPlate && Date.now() - tagSeen > 3500) hideTag();
       } catch (e) { console.log('live OCR', e); }
       finally { busy = false; }
     }
-    await new Promise(r => setTimeout(r, 250));
+    await new Promise(r => setTimeout(r, 80));
   }
 }
 // Il pulsante di scatto, con la fotocamera attiva, analizza a fondo il fotogramma.
